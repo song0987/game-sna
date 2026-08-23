@@ -34,7 +34,7 @@
     from{box-shadow:0 0 34px rgba(0,229,255,.16),0 0 90px rgba(160,107,255,.10)}
     to{box-shadow:0 0 46px rgba(255,46,136,.15),0 0 110px rgba(0,229,255,.13)}
   }
-  canvas{display:block;width:min(92vmin,720px);height:min(92vmin,720px);border-radius:12px;background:#05070f}
+  canvas{display:block;width:min(92vmin,720px);height:min(92vmin,720px);border-radius:12px;background:#4b894b}
   .chip{
     display:inline-flex;align-items:center;gap:8px;
     background:rgba(5,10,22,.74);border:1px solid rgba(0,229,255,.28);border-radius:999px;
@@ -42,11 +42,8 @@
   }
   .chip b{font-size:11px;letter-spacing:.2em;color:#6fd8e8;font-weight:700}
   .chip span{font-family:Consolas,"Courier New",monospace;font-size:17px;color:#eafcff;text-shadow:0 0 9px rgba(0,229,255,.8)}
-  #hud{position:absolute;top:20px;left:20px;display:flex;gap:10px;z-index:5;pointer-events:none}
-  #muteBtn{
-    position:absolute;top:20px;right:20px;z-index:6;cursor:pointer;font-size:17px;line-height:1;
-    color:#eafcff;transition:border-color .2s, box-shadow .2s;
-  }
+  #hud{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+  #muteBtn{cursor:pointer;font-size:16px;line-height:1;color:#eafcff;padding:6px 13px;transition:border-color .2s, box-shadow .2s}
   #muteBtn:hover{border-color:rgba(255,46,136,.7);box-shadow:0 0 16px rgba(255,46,136,.35)}
   #hint{
     position:absolute;bottom:16px;left:50%;transform:translateX(-50%);z-index:5;white-space:nowrap;
@@ -60,14 +57,15 @@
 
 <h1>NEON SNAKE ∞</h1>
 
+<div id="hud">
+  <div class="chip"><b>分数</b><span id="sScore">0</span></div>
+  <div class="chip"><b>速度</b><span id="sLevel">LV 1</span></div>
+  <div class="chip"><b>最佳</b><span id="sBest">0</span></div>
+  <button id="muteBtn" class="chip" title="静音 (M)">🔊</button>
+</div>
+
 <div id="frame">
   <canvas id="game"></canvas>
-  <div id="hud">
-    <div class="chip"><b>分数</b><span id="sScore">0</span></div>
-    <div class="chip"><b>速度</b><span id="sLevel">LV 1</span></div>
-    <div class="chip"><b>最佳</b><span id="sBest">0</span></div>
-  </div>
-  <button id="muteBtn" class="chip" title="静音 (M)">🔊</button>
   <div id="hint">点击 / 按任意键 开启声音</div>
 </div>
 
@@ -106,6 +104,7 @@ if(!g.roundRect){
 
 /* ---------------- 常量 ---------------- */
 const BASE_TICK=150, MIN_TICK=58;
+const FOOD_COUNT=6;   // 场上同时存在的食物数量
 const PALETTE=['#ff2e88','#00e5ff','#ffd166','#a06bff','#3dff8f','#ff7a2d'];
 const OB_COLORS=[hexRgb('#7b5cff'),hexRgb('#ff4d6d')];
 const COMBO_WINDOW=2600;
@@ -114,8 +113,8 @@ const COMBO_WINDOW=2600;
 let snake=[],prevSnake=[],dir={x:1,y:0},dirQueue=[];
 let growPending=0,tickMs=BASE_TICK,acc=0,lastTs=performance.now(),paused=false;
 let score=0,best=0,foodsEaten=0,level=1,combo=0,comboUntil=0;
-let food=null,obstacles=[],particles=[],ripples=[],floats=[],stars=[];
-let banner=null,shake=0,graceUntil=0,lastTurnSfx=0,lastObSpawn=0;
+let foods=[],obstacles=[],particles=[],ripples=[],floats=[],stars=[];
+let banner=null,shake=0,graceUntil=0,lastTurnSfx=0,lastObSpawn=0,lastRustle=0;
 let NOW=performance.now();
 try{best=parseInt(localStorage.getItem('neonSnakeBest')||'0',10)||0;}catch(e){}
 
@@ -135,6 +134,79 @@ function refreshHud(){
 /* ---------------- 背景星星 ---------------- */
 for(let i=0;i<70;i++){
   stars.push({x:Math.random()*W,y:Math.random()*H,r:rand(.5,1.6),ph:Math.random()*6.28,sp:rand(.004,.012)});
+}
+
+/* ---------------- 深绿草地底纹（离屏静态层，不规则色斑 + 草叶簇） ---------------- */
+const grassCanvas=document.createElement('canvas');
+grassCanvas.width=W*DPR;grassCanvas.height=H*DPR;
+const gctx=grassCanvas.getContext('2d');gctx.scale(DPR,DPR);
+(function makeGrass(){
+  // 基底：阳光下的亮绿草原
+  const base=gctx.createLinearGradient(0,0,W,H);
+  base.addColorStop(0,'hsl(96,48%,41%)');
+  base.addColorStop(.5,'hsl(104,45%,37%)');
+  base.addColorStop(1,'hsl(109,42%,31%)');
+  gctx.fillStyle=base;gctx.fillRect(0,0,W,H);
+  // 左上角洒下来的阳光
+  const sun=gctx.createRadialGradient(W*.22,H*.12,10,W*.22,H*.12,W*.85);
+  sun.addColorStop(0,'rgba(255,250,205,.30)');
+  sun.addColorStop(.45,'rgba(255,250,205,.10)');
+  sun.addColorStop(1,'rgba(255,250,205,0)');
+  gctx.fillStyle=sun;gctx.fillRect(0,0,W,H);
+  // 不规则深浅色斑（受光面 / 背光面）
+  for(let i=0;i<34;i++){
+    const x=Math.random()*W,y=Math.random()*H,r=rand(60,170),hue=88+irand(38);
+    const gr=gctx.createRadialGradient(x,y,1,x,y,r);
+    if(Math.random()<.5){
+      gr.addColorStop(0,`hsla(${hue},50%,${rand(46,54)}%,${rand(.2,.32)})`);
+    }else{
+      gr.addColorStop(0,`hsla(${hue},44%,${rand(25,32)}%,${rand(.2,.32)})`);
+    }
+    gr.addColorStop(1,'hsla(100,45%,36%,0)');
+    gctx.fillStyle=gr;
+    gctx.beginPath();gctx.ellipse(x,y,r,r*rand(.5,.9),Math.random()*3.14,0,6.283);gctx.fill();
+  }
+  // 密密的小草（向阳亮草 + 背光阴草）
+  for(let i=0;i<1700;i++){
+    const x=Math.random()*W,y=Math.random()*H,n=3+irand(4);
+    const hue=82+irand(40);
+    const lig=Math.random()<.65?rand(46,62):rand(24,32);
+    for(let k=0;k<n;k++){
+      const bx=x+rand(-5,5),by=y+rand(-3,3),len=rand(3.5,8),lean=rand(-3.5,3.5);
+      gctx.strokeStyle=`hsla(${hue},66%,${lig}%,${rand(.3,.75)})`;
+      gctx.lineWidth=rand(.7,1.3);
+      gctx.beginPath();gctx.moveTo(bx,by);
+      gctx.quadraticCurveTo(bx+lean*.4,by-len*.6,bx+lean,by-len);
+      gctx.stroke();
+    }
+  }
+  // 阳光下闪亮的露珠
+  for(let i=0;i<90;i++){
+    gctx.fillStyle=`hsla(${90+irand(50)},90%,${rand(78,90)}%,${rand(.25,.5)})`;
+    gctx.beginPath();gctx.arc(Math.random()*W,Math.random()*H,rand(.6,1.5),0,6.283);gctx.fill();
+  }
+})();
+
+/* ---- 蛇压过的草地痕迹层（随时间消退 = 草弹回来） ---- */
+const trailCanvas=document.createElement('canvas');
+trailCanvas.width=W*DPR;trailCanvas.height=H*DPR;
+const tctx=trailCanvas.getContext('2d');tctx.scale(DPR,DPR);
+function stampTrail(cx,cy){
+  const px=cx*CELL+CELL/2+rand(-5,5),py=cy*CELL+CELL/2+rand(-5,5);
+  const r=CELL*rand(.3,.45);
+  const gr=tctx.createRadialGradient(px,py,1,px,py,r);
+  gr.addColorStop(0,`rgba(30,36,14,${rand(.22,.36)})`);
+  gr.addColorStop(1,'rgba(30,36,14,0)');
+  tctx.fillStyle=gr;
+  tctx.beginPath();tctx.arc(px,py,r,0,6.283);tctx.fill();
+  // 倒伏的草痕
+  if(Math.random()<.5){
+    tctx.strokeStyle=`rgba(46,52,20,${rand(.14,.26)})`;
+    tctx.lineWidth=1;
+    const a=Math.random()*6.283,l=rand(5,10);
+    tctx.beginPath();tctx.moveTo(px-Math.cos(a)*l,py-Math.sin(a)*l);
+    tctx.lineTo(px+Math.cos(a)*l,py+Math.sin(a)*l);tctx.stroke();
+  }
 }
 
 /* ================================================================
@@ -226,43 +298,54 @@ function noiseHit(o){ // {t,dur,vol,hp,lp,dest}
   src.start(t);src.stop(t+(o.dur)+.1);
 }
 
-/* ---- 音效 ---- */
+/* ---- 音效（全部 450Hz 以下 · 温暖木音风） ---- */
+// 木琴式敲击：三角波基音快速衰减 + 低八度正弦衬底
+function woodKnock(f,t,vol,dur){
+  const dd=dur||.14;
+  tone({t,f0:f,f1:f*.96,type:'triangle',dur:dd,vol});
+  tone({t,f0:f/2,type:'sine',dur:dd*1.35,vol:vol*.45});
+}
+const EAT_SCALE=[220,247,262,330,392]; // A3 B3 C4 E4 G4：连击沿五声音阶爬升后回绕
 const sfxEat=c=>{
-  if(!actx)return;const st=Math.min(c,16),f=523*Math.pow(2,st/12);
-  tone({f0:f,f1:f*1.02,type:'triangle',dur:.16,vol:.16});
-  tone({f0:f*2,type:'sine',dur:.12,vol:.06});
+  if(!actx)return;
+  woodKnock(EAT_SCALE[c%EAT_SCALE.length],actx.currentTime,.17);
 };
 const sfxTurn=()=>{
   const n=performance.now();if(n-lastTurnSfx<90)return;lastTurnSfx=n;
-  tone({f0:1400,f1:900,type:'square',dur:.045,vol:.03});
+  tone({f0:215,f1:182,type:'triangle',dur:.05,vol:.03});
 };
 const sfxWrap=()=>{
   if(!actx)return;
   tone({f0:170,f1:50,type:'sine',dur:.4,vol:.22});
-  noiseHit({dur:.25,vol:.07,lp:420});
+  noiseHit({dur:.25,vol:.06,lp:380});
 };
 const sfxBite=()=>{
-  if(!actx)return;
-  tone({f0:200,f1:55,type:'sawtooth',dur:.5,vol:.18});
-  tone({f0:207,f1:58,type:'sawtooth',dur:.5,vol:.11});
-  noiseHit({dur:.2,vol:.09,hp:150,lp:600});
+  if(!actx)return;const t=actx.currentTime;
+  woodKnock(160,t,.16);
+  woodKnock(108,t+.09,.17);
+  tone({f0:112,f1:38,type:'sine',dur:.42,vol:.15});
+  noiseHit({dur:.22,vol:.06,lp:360});
 };
 const sfxZap=()=>{
-  if(!actx)return;
-  tone({f0:340,f1:80,type:'square',dur:.22,vol:.14});
-  noiseHit({dur:.12,vol:.08,hp:400});
+  if(!actx)return;const t=actx.currentTime;
+  woodKnock(196,t,.13);
+  tone({f0:262,f1:88,type:'triangle',dur:.2,vol:.1});
+  noiseHit({dur:.12,vol:.06,lp:340});
 };
 const sfxLevel=()=>{
   if(!actx)return;const t=actx.currentTime;
-  [523,659,784,1046].forEach((f,i)=>tone({t:t+i*.09,f0:f,type:'triangle',dur:.22,vol:.12}));
-  noiseHit({t,dur:.35,vol:.03,hp:5000});
+  [196,247,294,392].forEach((f,i)=>woodKnock(f,t+i*.1,.13,.16));
+  noiseHit({t,dur:.32,vol:.02,lp:400});
+};
+/* 草地沙沙声：低通噪声，闷闷的草叶摩擦感（≤430Hz） */
+const sfxRustle=()=>{
+  if(!actx)return;
+  noiseHit({dur:rand(.06,.14),vol:rand(.02,.045),lp:rand(240,430),att:.015});
 };
 
 /* ---- 背景音乐（前瞻调度器） ---- */
 let nextNoteTime=0,stepIdx=0,spStep=.156;
-const PROG_BASS=[33,29,36,31];                       // A1 F1 C2 G1
-const PROG_CHORD=[[57,60,64],[53,57,60],[48,52,55],[55,59,62]];
-const ARP_SEQ=[0,1,2,1,0,2,1,2];
+const PROG_BASS=[33,29,36,31];                       // A1 F1 C2 G1 → 水滴音高来源
 function musicTempo(){
   if(!actx)return;
   const bpm=Math.min(176,96+(level-1)*9);
@@ -279,36 +362,13 @@ function scheduler(){
 }
 function scheduleStep(s,t){
   const bar=Math.floor(s/16)%4,inBar=s%16;
-  const chord=PROG_CHORD[bar];
-  // 底鼓（柔和）
-  if(inBar===0||inBar===10)tone({t,f0:150,f1:45,type:'sine',dur:.16,vol:.15,dest:busMusic});
-  // 贝斯：低音沉稳 + 切分
+  // 只留水滴声：快速上滑的"啵噜"，音高跟随和弦走向（≤450Hz）
   if(inBar===0||inBar===3||inBar===6||inBar===10||inBar===12){
-    const f=mtof(PROG_BASS[bar]);
-    tone({t,f0:f,type:'sawtooth',dur:.26,vol:.11,dest:busMusic});
-    tone({t,f0:f/2,type:'sine',dur:.3,vol:.12,dest:busMusic});
-  }
-  // 镲片
-  if(inBar%4===2)noiseHit({t,dur:.04,vol:.035,hp:7000,dest:busMusic});
-  if(inBar===14)noiseHit({t,dur:.1,vol:.025,hp:6000,dest:busMusic});
-  // 琶音（带回声）
-  if(inBar%2===0){
-    let m=chord[ARP_SEQ[(inBar/2)|0]];
-    if(inBar>=8)m+=12;
-    tone({t,f0:mtof(m),type:'triangle',dur:.15,vol:.05,dest:delay});
-  }
-  // 和声垫（每小节）
-  if(inBar===0){
-    const dur=spStep*16;
-    for(const m of chord)for(const det of[-6,6]){
-      const o=actx.createOscillator(),gn=actx.createGain(),lp=actx.createBiquadFilter();
-      o.type='sawtooth';o.frequency.value=mtof(m);o.detune.value=det;
-      lp.type='lowpass';lp.frequency.value=750;
-      gn.gain.setValueAtTime(.0001,t);
-      gn.gain.linearRampToValueAtTime(.014,t+dur*.35);
-      gn.gain.linearRampToValueAtTime(.0001,t+dur+spStep*4);
-      o.connect(lp);lp.connect(gn);gn.connect(busMusic);
-      o.start(t);o.stop(t+dur+spStep*4+.1);
+    const f=mtof(PROG_BASS[bar])*4*rand(.98,1.02); // A/F/C/G 各有专属水滴音高，带微小随机
+    tone({t,f0:f*.5,f1:f,type:'sine',dur:.15,vol:.16,dest:busMusic});
+    tone({t,f0:f*.25,f1:f*.5,type:'sine',dur:.19,vol:.05,dest:busMusic});
+    if(inBar===12&&Math.random()<.5){ // 偶尔来个回弹的小水滴
+      tone({t:t+spStep,f0:f*.56,f1:f*1.06,type:'sine',dur:.12,vol:.09,dest:busMusic});
     }
   }
 }
@@ -331,9 +391,9 @@ function reset(){
   prevSnake=snake.map(c=>({...c}));
   dir={x:1,y:0};dirQueue=[];growPending=0;
   tickMs=calcTick();acc=0;score=0;foodsEaten=0;level=1;
-  combo=0;comboUntil=0;obstacles=[];particles=[];ripples=[];floats=[];
+  combo=0;comboUntil=0;obstacles=[];foods=[];particles=[];ripples=[];floats=[];
   shake=0;graceUntil=0;lastObSpawn=0;
-  spawnFood();refreshHud();
+  refillFoods();refreshHud();
   showBanner('NEON SNAKE ∞','方向键 / WASD 移动 · 空格 暂停',3200,'#00e5ff');
 }
 
@@ -352,6 +412,7 @@ function countAdjObstacles(x,y){
 function findFreeCells(){
   const occ=new Set();
   for(const c of snake)occ.add(c.x+','+c.y);
+  for(const f of foods)occ.add(f.x+','+f.y);
   for(const o of obstacles)if(o.a>.2)occ.add('O'+o.x+','+o.y);
   const cells=[];
   for(let x=0;x<COLS;x++)for(let y=0;y<ROWS;y++)
@@ -362,7 +423,7 @@ function findFreeCells(){
 /* 食物生成：分数越高越刁钻 —— 倾向贴着障碍物、离蛇头更远 */
 function spawnFood(){
   const cells=findFreeCells();
-  if(!cells.length){food=null;return;}
+  if(!cells.length)return;
   const d=Math.min(1,foodsEaten/70);
   const head=snake[0];
   let bestC=cells[irand(cells.length)],bestV=-1;
@@ -374,7 +435,16 @@ function spawnFood(){
     if(v>bestV){bestV=v;bestC=c;}
   }
   const idx=Math.floor(score/80)%PALETTE.length;
-  food={x:bestC.x,y:bestC.y,col:PALETTE[idx],rgb:hexRgb(PALETTE[idx]),born:NOW};
+  foods.push({x:bestC.x,y:bestC.y,col:PALETTE[idx],rgb:hexRgb(PALETTE[idx]),born:NOW});
+}
+/* 补足场上食物数量 */
+function refillFoods(){
+  let guard=0;
+  while(foods.length<FOOD_COUNT&&guard++<20){
+    const before=foods.length;
+    spawnFood();
+    if(foods.length===before)break; // 没有空位时退出，避免死循环
+  }
 }
 
 /* 障碍物目标数量：随等级增长 */
@@ -386,7 +456,7 @@ function trySpawnObstacle(){
     if(obstacleAt(x,y)||countAdjObstacles(x,y)>0)continue;
     let bad=false;
     for(const c of snake)if(c.x===x&&c.y===y){bad=true;break;}
-    if(food&&food.x===x&&food.y===y)bad=true;
+    if(foods.some(f=>f.x===x&&f.y===y))bad=true;
     const md=Math.abs(sd(x,head.x,COLS))+Math.abs(sd(y,head.y,ROWS));
     if(md<5)bad=true;
     for(let i=1;i<=3;i++){ // 不在蛇头正前方近处刷
@@ -434,16 +504,16 @@ function truncateSnake(newLen,rgb){
   }
 }
 
-function eatFood(){
+function eatFood(fd){
   score+=10;foodsEaten++;growPending+=2;
   if(NOW<comboUntil)combo++;else combo=0;
   comboUntil=NOW+COMBO_WINDOW;
   sfxEat(combo);
-  burst(food.x,food.y,food.rgb,20,1.1);
-  addFloat(food.x,food.y,'+10'+(combo>=2?' ×'+combo:''),food.col);
-  ripples.push({x:food.x*CELL+CELL/2,y:food.y*CELL+CELL/2,born:NOW,max:CELL*2.2,col:food.col});
+  burst(fd.x,fd.y,fd.rgb,20,1.1);
+  addFloat(fd.x,fd.y,'+10'+(combo>=2?' ×'+combo:''),fd.col);
+  ripples.push({x:fd.x*CELL+CELL/2,y:fd.y*CELL+CELL/2,born:NOW,max:CELL*2.2,col:fd.col});
   if(score>best){best=score;try{localStorage.setItem('neonSnakeBest',''+best);}catch(e){}}
-  spawnFood();refreshHud();
+  refillFoods();refreshHud();
   if(foodsEaten%10===0)levelUp();
 }
 function levelUp(){
@@ -471,6 +541,12 @@ function step(){
   }
   const newHead={x:nx,y:ny};
 
+  // 压过草地：留下痕迹，偶尔沙沙一声
+  stampTrail(nx,ny);
+  if(wrapped)stampTrail(oh.x,oh.y);
+  else if(Math.random()<.8)stampTrail(oh.x+dir.x*.5,oh.y+dir.y*.5);
+  if(Math.random()<.22&&NOW-lastRustle>200){lastRustle=NOW;sfxRustle();}
+
   // 碰撞检测（在 unshift 前，基于旧身体；尾巴即将移开时豁免）
   const ob=obstacleAt(nx,ny);
   const hitOb=ob&&ob.a>.35&&NOW>graceUntil;
@@ -497,7 +573,10 @@ function step(){
     showBanner('撞击障碍！','长度 -25%',1200,'#ff4d6d');
   }
 
-  if(food&&nx===food.x&&ny===food.y)eatFood();
+  if(foods.length){
+    const ei=foods.findIndex(f=>f.x===nx&&f.y===ny);
+    if(ei>=0)eatFood(foods.splice(ei,1)[0]);
+  }
 }
 
 /* ================================================================
@@ -544,6 +623,11 @@ canvas.addEventListener('touchmove',e=>{
    更新 & 渲染
    ================================================================ */
 function update(dt){
+  // 被压倒的草慢慢弹回来（痕迹消退）
+  tctx.globalCompositeOperation='destination-out';
+  tctx.fillStyle=`rgba(0,0,0,${clamp(dt*.00042,0,.05)})`;
+  tctx.fillRect(0,0,W,H);
+  tctx.globalCompositeOperation='source-over';
   updateObstacles(dt);
   particles=particles.filter(p=>NOW-p.born<p.life);
   for(const p of particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.985;p.vy*=.985;}
@@ -621,7 +705,7 @@ function drawSnake(t){
   for(const ox of xs)for(const oy of ys)paintSnake(pts,ox*CELL,oy*CELL);
 }
 function drawFood(){
-  if(!food)return;
+  for(const food of foods){
   const cx=food.x*CELL+CELL/2,cy=food.y*CELL+CELL/2;
   const pop=easeOutBack(Math.min(1,(NOW-food.born)/260));
   const pul=.5+.5*Math.sin(NOW*.006);
@@ -639,6 +723,7 @@ function drawFood(){
   g.setLineDash([6,8]);g.lineDashOffset=-NOW*.02;
   g.beginPath();g.arc(cx,cy,CELL*.62*pop,0,6.283);g.stroke();
   g.setLineDash([]);
+  }
 }
 function drawObstacles(){
   for(const o of obstacles){
@@ -654,15 +739,21 @@ function drawObstacles(){
   }
 }
 function drawGridAndStars(){
-  g.fillStyle='#05070f';g.fillRect(0,0,W,H);
+  // 深绿草地底纹 + 蛇压过的痕迹
+  g.drawImage(grassCanvas,0,0,W,H);
+  g.globalAlpha=.95;
+  g.drawImage(trailCanvas,0,0,W,H);
+  g.globalAlpha=1;
+  // 阳光下飘浮的亮屑 / 花粉光点
   for(const s of stars){
-    const tw=.06+.16*(.5+.5*Math.sin(NOW*s.sp*.001+s.ph));
-    g.fillStyle=`rgba(140,200,255,${tw})`;
+    const tw=.05+.14*(.5+.5*Math.sin(NOW*s.sp*.001+s.ph));
+    g.fillStyle=`rgba(255,255,228,${tw})`;
     g.fillRect(s.x,s.y,s.r,s.r);
   }
+  // 淡淡的科技网格（白色调，若隐若现）
   g.lineWidth=1;
   for(let i=0;i<=COLS;i++){
-    g.strokeStyle=i%6===0?'rgba(0,229,255,.075)':'rgba(120,180,255,.035)';
+    g.strokeStyle=i%6===0?'rgba(255,255,255,.09)':'rgba(255,255,240,.045)';
     g.beginPath();g.moveTo(i*CELL+.5,0);g.lineTo(i*CELL+.5,H);g.stroke();
     g.beginPath();g.moveTo(0,i*CELL+.5);g.lineTo(W,i*CELL+.5);g.stroke();
   }
@@ -672,7 +763,7 @@ function drawVignette(){
   if(!vigGrad){
     vigGrad=g.createRadialGradient(W/2,H/2,H*.36,W/2,H/2,H*.78);
     vigGrad.addColorStop(0,'rgba(0,0,0,0)');
-    vigGrad.addColorStop(1,'rgba(0,0,0,.5)');
+    vigGrad.addColorStop(1,'rgba(0,0,0,.28)');
   }
   g.fillStyle=vigGrad;g.fillRect(0,0,W,H);
 }
